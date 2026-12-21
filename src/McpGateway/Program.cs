@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.AspNetCore.Authentication;
-using ModelContextProtocol.Protocol;
+using Npgsql;
 
 // By default Npgsql splits SQL on ';' and runs every part. Off, the text goes to PostgreSQL as is,
 // and the extended protocol rejects more than one statement. Must run before Npgsql is first used.
@@ -46,39 +46,21 @@ builder.Services
     });
 builder.Services.AddAuthorization();
 builder.Services.AddSingleton<AccessPolicy>();
+builder.Services.AddSingleton(new AuditLog(NpgsqlDataSource.Create(Required("Audit:ConnectionString"))));
+builder.Services.AddSingleton<ToolGuard>();
+// Parameters are stored in the audit trail, so bound what one request can write there.
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 64 * 1024);
 
 builder.Services.AddMcpServer()
     .WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
     .WithTools<QueryDatabaseTool>()
-    .WithRequestFilters(filters =>
-    {
-        // Our own filters instead of [Authorize]: the SDK's check runs before ordinary filters, so an
-        // audit filter would never see its denials, and an attribute cannot see the environment argument.
-        filters.AddListToolsFilter(next => async (context, cancellationToken) =>
-        {
-            var policy = context.Services!.GetRequiredService<AccessPolicy>();
-            var result = await next(context, cancellationToken);
-            result.Tools = [.. result.Tools.Where(tool => policy.EnvironmentsFor(context.User, tool.Name).Length > 0)];
-            return result;
-        });
-        filters.AddCallToolFilter(next => async (context, cancellationToken) =>
-        {
-            var policy = context.Services!.GetRequiredService<AccessPolicy>();
-            var tool = context.Params?.Name;
-            var environment = context.Params?.Arguments?.TryGetValue("environment", out var value) == true
-                && value.ValueKind == System.Text.Json.JsonValueKind.String ? value.GetString() : null;
-
-            if (policy.IsAllowed(context.User, tool, environment))
-                return await next(context, cancellationToken);
-
-            // A tool error, not HTTP 403 insufficient_scope: signing in again would not add the missing role.
-            return new CallToolResult
-            {
-                IsError = true,
-                Content = [new TextContentBlock { Text = $"Access denied: your roles do not allow '{tool}' in '{environment}'." }],
-            };
-        });
-    });
+    // Our own filters instead of [Authorize]: the SDK's check runs before ordinary filters, so the
+    // audit would never see its denials, and an attribute cannot see the environment argument.
+    .WithRequestFilters(filters => filters
+        .AddListToolsFilter(next => (context, cancellationToken) =>
+            context.Services!.GetRequiredService<ToolGuard>().ListAsync(next, context, cancellationToken))
+        .AddCallToolFilter(next => (context, cancellationToken) =>
+            context.Services!.GetRequiredService<ToolGuard>().CallAsync(next, context, cancellationToken)));
 
 var app = builder.Build();
 

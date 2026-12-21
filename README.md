@@ -4,8 +4,8 @@ An MCP server in C#/.NET that governs how developers and AI agents reach databas
 infrastructure across dev, qa and prod. Everything runs locally with Docker Compose; all data is
 fictional.
 
-> **Status: slice 1 of 6.** Sign-in, one role, `query_database` against a read-only dev database.
-> Qa/prod, the audit trail, query limits, logs, alerts and firewall rules are not built yet.
+> **Status: slice 2 of 6.** Sign-in, roles per environment, read-only `query_database` in dev, qa and
+> prod, and the audit trail. Query limits, logs, alerts and firewall rules are not built yet.
 
 ## Run it
 
@@ -19,10 +19,16 @@ claude mcp login mcp-gateway
 
 | User | Password | Role | Sees |
 |---|---|---|---|
-| `alice` | `alice` | `developer` | `query_database` in dev |
+| `alice` | `alice` | `developer` | `query_database` in dev and qa |
+| `bob` | `bob` | `sre` | `query_database` in dev, qa and prod |
 | `mallory` | `mallory` | none | nothing |
 
 Then ask Claude Code: *"Using mcp-gateway, list the five largest orders in the dev shop database."*
+Ask for the same in prod as `alice` and the call is denied. Both calls are in the audit trail:
+
+```bash
+docker compose exec postgres-audit psql -U postgres -d audit -c "SELECT at, phase, username, tool, environment, allowed, succeeded, duration_ms, parameters FROM audit_log ORDER BY id DESC LIMIT 5"
+```
 
 ## Test it
 
@@ -44,6 +50,12 @@ The tests add password-grant clients (`tests*`) to the local Keycloak; `docker c
 | Refresh tokens rotate, and the session ends after 8 h | Claude Code requests `offline_access`; without a cap that session could be renewed indefinitely | One sign-in per working day |
 | Roles come from the token, grants from `appsettings.json` | Changing what a role can do goes through code review | Removing a role takes effect when the token expires (5 min) |
 | `tools/list` and `tools/call` ask the same `AccessPolicy` | Hiding a tool is not access control: a client can call a tool it never listed | None worth noting |
+| One guard decides and audits every call | The SDK's `[Authorize]` check runs before ordinary filters, so an audit filter would miss its denials | We own that code, so it carries the most tests |
+| Two audit rows per call: `decision` before, `outcome` after | If the first cannot be written nothing runs; if the second cannot, the result is withheld. A lone allowed `decision` marks a call whose end is unknown | Two inserts per call, and the audit database is a hard dependency |
+| The gateway's audit login can only `INSERT`, and cannot set `id` or `at` | A compromised gateway can add rows but not change, delete, read or backdate them | Reading the trail needs another login |
+| The trail lives on its own PostgreSQL server | No `query_database` login can reach it | One more server to run |
+| Rejected tokens (401) go to the application log, not the trail | There is no trusted identity to record, and anonymous callers could flood the trail | Two places to look during an investigation |
+| Request bodies stop at 64 KB, and secret masking at 250 ms | Both bound what one caller can cost; past the masking limit the call is refused | Very large SQL is rejected |
 | A role denial is a tool error, not HTTP 403 `insufficient_scope` | That status tells the client to sign in again, which would not add the role | HTTP-level monitoring does not see these denials |
 | PostgreSQL refuses writes, not a SQL filter | Filters can be bypassed; a missing `GRANT` cannot. `PUBLIC` also loses `TEMP` and the large-object functions, which let a plain `SELECT` write. Tests assert SQLSTATE `42501` | One database login per access level |
 | Npgsql's SQL rewriting is off | By default it splits on `;` and runs each part. Off, PostgreSQL rejects multiple statements (`42601`) with no parser of ours | Named parameters are unavailable |
@@ -54,5 +66,8 @@ The tests add password-grant clients (`tests*`) to the local Keycloak; `docker c
 - Local traffic is plain HTTP on loopback. The MCP spec requires HTTPS for the authorization server
   anywhere else.
 - Queries have no row, size or time limit yet (slice 3).
-- Calls are not audited yet (slice 2).
+- Secret masking in the trail matches patterns such as `password = '...'`. A secret with no such hint,
+  as in `INSERT INTO users (password) VALUES ('...')`, is stored as written.
+- The audit database's administrator can still alter the trail. Shipping it to write-once storage
+  would close that.
 - Passwords in `compose.yaml` and `realm.json` are throwaway values for this demo.

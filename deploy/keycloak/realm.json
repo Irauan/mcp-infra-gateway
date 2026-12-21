@@ -10,6 +10,7 @@
   "roles": {
     "realm": [
       { "name": "developer", "description": "Application developer" },
+      { "name": "sre", "description": "Site reliability engineer" },
       { "name": "offline_access", "description": "Keycloak built-in: may receive refresh tokens" }
     ]
   },
@@ -54,7 +55,7 @@
     }
   ],
   "scopeMappings": [
-    { "client": "claude-code", "roles": ["developer", "offline_access"] }
+    { "client": "claude-code", "roles": ["developer", "sre", "offline_access"] }
   ],
   "clients": [
     {
@@ -80,6 +81,16 @@
       "emailVerified": true,
       "credentials": [{ "type": "password", "value": "alice", "temporary": false }],
       "realmRoles": ["developer", "offline_access"]
+    },
+    {
+      "username": "bob",
+      "enabled": true,
+      "firstName": "Bob",
+      "lastName": "Sre",
+      "email": "bob@example.com",
+      "emailVerified": true,
+      "credentials": [{ "type": "password", "value": "bob", "temporary": false }],
+      "realmRoles": ["sre", "offline_access"]
     },
     {
       "username": "mallory",

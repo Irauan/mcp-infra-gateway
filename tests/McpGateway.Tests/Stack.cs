@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -51,6 +52,28 @@ public sealed class Stack : IAsyncLifetime
             TransportMode = HttpTransportMode.StreamableHttp,
             AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = $"Bearer {token}" },
         }, Http, ownsHttpClient: false));
+
+    public async Task<CallToolResult> QueryAsync(string user, string sql, string environment = "dev", string database = "shop")
+    {
+        await using var client = await ConnectAsync(await TokenAsync(user));
+        return await client.CallToolAsync("query_database",
+            new Dictionary<string, object?> { ["environment"] = environment, ["database"] = database, ["sql"] = sql },
+            cancellationToken: TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>Runs SQL in the audit database as its administrator, which the gateway cannot do.</summary>
+    public static async Task<(int ExitCode, string Output)> AuditSqlAsync(params string[] statements)
+    {
+        var start = new ProcessStartInfo("docker") { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var argument in new[] { "exec", "mcp-gateway-postgres-audit-1", "psql", "-U", "postgres", "-d", "audit", "-qAt", "-v", "ON_ERROR_STOP=1" }
+                     .Concat(statements.SelectMany(statement => new[] { "-c", statement })))
+            start.ArgumentList.Add(argument);
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        return (process.ExitCode, (await output + await error).Trim());
+    }
 
     public async Task<HttpResponseMessage> PostAsync(string? token, string? origin = null)
     {
@@ -114,4 +137,10 @@ internal static class ResultExtensions
 {
     public static string Text(this CallToolResult result) =>
         string.Join('\n', result.Content.OfType<TextContentBlock>().Select(block => block.Text));
+
+    public static void AssertError(this CallToolResult result, string expected)
+    {
+        Assert.True(result.IsError);
+        Assert.Contains(expected, result.Text());
+    }
 }

@@ -2,6 +2,22 @@
 # Ports are published on loopback only; Postgres is not published at all.
 name: mcp-gateway
 
+x-postgres-env: &postgres-env
+  POSTGRES_DB: shop
+  POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-local-only}
+  GATEWAY_DB_PASSWORD: ${GATEWAY_DB_PASSWORD:-local-only}
+
+x-postgres: &postgres
+  image: postgres:18-alpine
+  volumes:
+    - ./deploy/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+  healthcheck:
+    # -h forces TCP: the init phase listens on the socket only, so this waits for the real start.
+    test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
 services:
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.4
@@ -23,19 +39,26 @@ services:
       retries: 40
 
   postgres-dev:
-    image: postgres:18-alpine
+    <<: *postgres
+    environment: { <<: *postgres-env, ENVIRONMENT_NAME: dev }
+
+  postgres-qa:
+    <<: *postgres
+    environment: { <<: *postgres-env, ENVIRONMENT_NAME: qa }
+
+  postgres-prod:
+    <<: *postgres
+    environment: { <<: *postgres-env, ENVIRONMENT_NAME: prod }
+
+  # Its own server, so no query_database login can ever reach the trail.
+  postgres-audit:
+    <<: *postgres
     environment:
-      POSTGRES_DB: shop
+      POSTGRES_DB: audit
       POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-local-only}
-      GATEWAY_DB_PASSWORD: ${GATEWAY_DB_PASSWORD:-local-only}
+      AUDIT_DB_PASSWORD: ${AUDIT_DB_PASSWORD:-local-only}
     volumes:
-      - ./deploy/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
-    healthcheck:
-      # -h forces TCP: the init phase listens on the socket only, so this waits for the real start.
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "shop"]
-      interval: 3s
-      timeout: 3s
-      retries: 20
+      - ./deploy/postgres/init-audit.sh:/docker-entrypoint-initdb.d/init.sh:ro
 
   gateway:
     build:
@@ -47,10 +70,16 @@ services:
       Auth__Resource: http://localhost:5080/mcp
       Auth__AllowHttpMetadata: "true"
       Databases__dev__shop: Host=postgres-dev;Database=shop;Username=gateway;Password=${GATEWAY_DB_PASSWORD:-local-only}
+      Databases__qa__shop: Host=postgres-qa;Database=shop;Username=gateway;Password=${GATEWAY_DB_PASSWORD:-local-only}
+      Databases__prod__shop: Host=postgres-prod;Database=shop;Username=gateway;Password=${GATEWAY_DB_PASSWORD:-local-only}
+      Audit__ConnectionString: Host=postgres-audit;Database=audit;Username=audit_writer;Password=${AUDIT_DB_PASSWORD:-local-only};Timeout=5;Command Timeout=5
     ports: ["127.0.0.1:5080:8080"]
     depends_on:
       keycloak: { condition: service_healthy }
       postgres-dev: { condition: service_healthy }
+      postgres-qa: { condition: service_healthy }
+      postgres-prod: { condition: service_healthy }
+      postgres-audit: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
       interval: 3s
