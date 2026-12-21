@@ -4,8 +4,8 @@ An MCP server in C#/.NET that governs how developers and AI agents reach databas
 infrastructure across dev, qa and prod. Everything runs locally with Docker Compose; all data is
 fictional.
 
-> **Status: slice 2 of 6.** Sign-in, roles per environment, read-only `query_database` in dev, qa and
-> prod, and the audit trail. Query limits, logs, alerts and firewall rules are not built yet.
+> **Status: slice 3 of 6.** Sign-in, roles per environment, the audit trail, and `query_database` with
+> writes in dev and qa, read-only prod and limits. Logs, alerts and firewall rules are not built yet.
 
 ## Run it
 
@@ -27,8 +27,26 @@ Then ask Claude Code: *"Using mcp-gateway, list the five largest orders in the d
 Ask for the same in prod as `alice` and the call is denied. Both calls are in the audit trail:
 
 ```bash
-docker compose exec postgres-audit psql -U postgres -d audit -c "SELECT at, phase, username, tool, environment, allowed, succeeded, duration_ms, parameters FROM audit_log ORDER BY id DESC LIMIT 5"
+docker compose exec postgres-audit psql -U postgres -d audit -c "SELECT at, phase, username, tool, environment, allowed, denied_reason, succeeded, duration_ms, parameters FROM audit_log ORDER BY id DESC LIMIT 5"
 ```
+
+## Limits
+
+| Limit | Value | Past it |
+|---|---|---|
+| Rows per result | 200 | Refused, and any write is rolled back |
+| Characters per result | 50,000 | Refused, and any write is rolled back |
+| Time per query | 5 s | PostgreSQL cancels it |
+| Tool calls per user | 120 per minute | Refused and audited, without parameters |
+
+They live under `Limits` in `appsettings.json`.
+
+## Secrets
+
+The gateway reads its database passwords from files in `/run/secrets`, through .NET configuration. MCP
+clients never receive them. To choose your own, set `GATEWAY_DEV_DB_PASSWORD`, `GATEWAY_QA_DB_PASSWORD`,
+`GATEWAY_PROD_DB_PASSWORD` and `AUDIT_DB_PASSWORD` in `.env` before the first start. In Azure, the Key Vault
+configuration provider would replace the `AddKeyPerFile` line in `Program.cs`; it is not included here.
 
 ## Test it
 
@@ -57,7 +75,14 @@ The tests add password-grant clients (`tests*`) to the local Keycloak; `docker c
 | Rejected tokens (401) go to the application log, not the trail | There is no trusted identity to record, and anonymous callers could flood the trail | Two places to look during an investigation |
 | Request bodies stop at 64 KB, and secret masking at 250 ms | Both bound what one caller can cost; past the masking limit the call is refused | Very large SQL is rejected |
 | A role denial is a tool error, not HTTP 403 `insufficient_scope` | That status tells the client to sign in again, which would not add the role | HTTP-level monitoring does not see these denials |
-| PostgreSQL refuses writes, not a SQL filter | Filters can be bypassed; a missing `GRANT` cannot. `PUBLIC` also loses `TEMP` and the large-object functions, which let a plain `SELECT` write. Tests assert SQLSTATE `42501` | One database login per access level |
+| Prod writes are refused by a read-only login, not a SQL filter | Filters can be bypassed; a missing `GRANT` cannot. `PUBLIC` also loses `TEMP` and the large-object functions, which let a plain `SELECT` write. Tests assert SQLSTATE `42501` | The same `INSERT` works in dev and fails in prod |
+| Each environment has its own login and password | A leaked dev password does not open prod | More secrets to rotate |
+| Each statement must first pass PostgreSQL's own `PREPARE` | Any login, even a read-only one, may change its own password (`ALTER ROLE`), and no `GRANT` prevents it. `PREPARE` accepts only `SELECT`, `INSERT`, `UPDATE`, `DELETE` and `MERGE`, so we need no SQL parser | One more round trip; `EXPLAIN`, `SHOW` and DDL are unavailable |
+| Callers cannot see or cancel other sessions | Everyone in an environment shares one database login, which would otherwise expose other users' SQL in `pg_stat_activity` | Monitoring needs another login |
+| Too large a result is an error, not a cut-off list | An agent could take a partial list for the whole one. Each call is a transaction, so a refused write is undone | The caller has to add `LIMIT` |
+| Values are streamed while being counted | One 300 MB value would otherwise fill the gateway's memory before the limit is checked | None worth noting |
+| The time limit is set on the connection, in PostgreSQL | The work really stops in the database, and a login can overwrite its own role-level defaults | Long reports do not fit here |
+| The call limit counts denied calls too, per user and not per token | It limits probing, and signing in again does not reset it | Counts are in memory: one gateway instance, reset on restart |
 | Npgsql's SQL rewriting is off | By default it splits on `;` and runs each part. Off, PostgreSQL rejects multiple statements (`42601`) with no parser of ours | Named parameters are unavailable |
 | Unknown `Origin` headers get 403 | The MCP spec requires it against DNS rebinding, and the SDK leaves it to the host | Browser clients must be allow-listed |
 
@@ -65,7 +90,9 @@ The tests add password-grant clients (`tests*`) to the local Keycloak; `docker c
 
 - Local traffic is plain HTTP on loopback. The MCP spec requires HTTPS for the authorization server
   anywhere else.
-- Queries have no row, size or time limit yet (slice 3).
+- In dev and qa a developer can change or delete any row. The limits bound the result, not the rows changed.
+- The limits do not bound PostgreSQL's own memory and disk use within the 5 seconds.
+- `tools/list` and requests that are not tool calls do not count towards the call limit.
 - Secret masking in the trail matches patterns such as `password = '...'`. A secret with no such hint,
   as in `INSERT INTO users (password) VALUES ('...')`, is stored as written.
 - The audit database's administrator can still alter the trail. Shipping it to write-once storage

@@ -18,6 +18,9 @@ public sealed class Stack : IAsyncLifetime
 
     public HttpClient Http { get; } = new();
 
+    /// <summary>New in each run, so the test that spends a whole call limit starts from zero and hurts no other test.</summary>
+    public string Flooder { get; } = $"flooder-{Guid.NewGuid():N}";
+
     public async ValueTask InitializeAsync()
     {
         var admin = await RequestTokenAsync("master", "admin-cli", "admin",
@@ -34,6 +37,15 @@ public sealed class Stack : IAsyncLifetime
                     TestClient("tests", ["mcp:tools"]),
                     TestClient("tests-short-lived", ["mcp:tools"], lifespanSeconds: 1),
                     TestClient("tests-other-audience", [], audience: "http://localhost:9999/other-api"),
+                },
+                users = new[]
+                {
+                    new
+                    {
+                        username = Flooder, enabled = true, firstName = "F", lastName = "F", email = $"{Flooder}@example.com", emailVerified = true,
+                        credentials = new[] { new { type = "password", value = Flooder, temporary = false } },
+                        realmRoles = new[] { "developer" },
+                    },
                 },
             }),
         };

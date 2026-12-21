@@ -51,14 +51,51 @@ public sealed class QueryDatabaseTests(Stack stack)
     public async Task Unknown_database_is_an_error() =>
         (await stack.QueryAsync("alice", "SELECT 1", database: "nope")).AssertError("Unknown database");
 
+    [Theory]
+    [InlineData("dev")]
+    [InlineData("qa")]
+    public async Task Writes_are_kept_in_dev_and_qa(string environment)
+    {
+        var id = Random.Shared.Next(1_000_000, int.MaxValue);
+
+        var insert = await stack.QueryAsync("alice", $"INSERT INTO customers VALUES ({id}, 'new', 'new@example.com')", environment);
+        Assert.Equal(1, insert.StructuredContent!.Value.GetProperty("rowsAffected").GetInt32());
+
+        var delete = await stack.QueryAsync("alice", $"DELETE FROM customers WHERE id = {id} RETURNING name", environment);
+        Assert.Equal("""[["new"]]""", delete.StructuredContent!.Value.GetProperty("rows").GetRawText());
+    }
+
     // The SQLSTATE proves PostgreSQL refused, not a filter in front of it.
     [Theory]
     [InlineData("INSERT INTO customers VALUES (999, 'x', 'x')", "42501")]
-    [InlineData("CREATE TABLE t (id int)", "42501")]
-    [InlineData("CREATE TEMP TABLE t (id int)", "42501")]
+    [InlineData("UPDATE customers SET name = 'x'", "42501")]
+    [InlineData("WITH d AS (DELETE FROM customers RETURNING id) SELECT * FROM d", "42501")]
+    [InlineData("SELECT 1 AS id INTO t", "42501")]
+    [InlineData("CREATE TABLE t (id int)", "42601")]
     [InlineData("SELECT lo_from_bytea(0, 'x')", "42501")]
     [InlineData("SELECT 1; DELETE FROM customers", "42601")]
     [InlineData("SELECT 1; SELECT 2", "42601")]
     public async Task PostgreSQL_refuses_writes_and_multiple_statements_in_prod(string sql, string sqlState) =>
         (await stack.QueryAsync("bob", sql, "prod")).AssertError($"PostgreSQL {sqlState}");
+
+    // Grants cannot stop these: any login may change its own password and defaults, or its own session.
+    [Theory]
+    [InlineData("ALTER ROLE CURRENT_USER PASSWORD 'x'")]
+    [InlineData("DO $$ BEGIN EXECUTE 'ALTER ROLE CURRENT_USER SET work_mem = 64'; END $$")]
+    [InlineData("SET statement_timeout = 0")]
+    [InlineData("COMMIT")]
+    [InlineData("CREATE TEMP TABLE t AS SELECT 1 AS id")]
+    // Its query would run at COMMIT, past the time limit.
+    [InlineData("DECLARE c CURSOR WITH HOLD FOR SELECT pg_sleep(30)")]
+    [InlineData("SELECT 1; ALTER ROLE CURRENT_USER PASSWORD 'x'")]
+    public async Task Only_queries_and_data_changes_run(string sql) =>
+        (await stack.QueryAsync("alice", sql)).AssertError("PostgreSQL 42601");
+
+    // Builtins that run SQL held in a string must not be a way around the check above.
+    [Theory]
+    [InlineData("SELECT query_to_xml('ALTER ROLE CURRENT_USER PASSWORD ''x''', true, true, '')", "0A000")]
+    [InlineData("SELECT query FROM pg_stat_activity", "42501")]
+    [InlineData("SELECT pg_terminate_backend(1)", "42501")]
+    public async Task Functions_cannot_reach_the_login_or_other_sessions(string sql, string sqlState) =>
+        (await stack.QueryAsync("alice", sql)).AssertError($"PostgreSQL {sqlState}");
 }

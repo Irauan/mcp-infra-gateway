@@ -6,7 +6,7 @@ using Npgsql;
 namespace McpGateway;
 
 public sealed record AuditedCall(
-    Guid Id, string? UserId, string? Username, string? Client, string? Tool, string? Environment, bool Allowed);
+    Guid Id, string? UserId, string? Username, string? Client, string? Tool, string? Environment, string? DeniedReason);
 
 /// <summary>Writes the append-only trail. Failures throw: the caller must then refuse the call.</summary>
 public sealed partial class AuditLog(NpgsqlDataSource dataSource)
@@ -22,11 +22,11 @@ public sealed partial class AuditLog(NpgsqlDataSource dataSource)
     {
         await using var command = dataSource.CreateCommand(
             """
-            INSERT INTO audit_log (call_id, phase, user_id, username, client, tool, environment, parameters, allowed, succeeded, duration_ms)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11)
+            INSERT INTO audit_log (call_id, phase, user_id, username, client, tool, environment, parameters, allowed, denied_reason, succeeded, duration_ms)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12)
             """);
         foreach (var value in new object?[]
-                 { call.Id, phase, call.UserId, call.Username, call.Client, call.Tool, call.Environment, parameters, call.Allowed, succeeded, durationMs })
+                 { call.Id, phase, call.UserId, call.Username, call.Client, call.Tool, call.Environment, parameters, call.DeniedReason is null, call.DeniedReason, succeeded, durationMs })
             command.Parameters.Add(new NpgsqlParameter { Value = value ?? DBNull.Value });
         await command.ExecuteNonQueryAsync();
     }

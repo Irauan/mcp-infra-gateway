@@ -11,6 +11,10 @@ AppContext.SetSwitch("Npgsql.EnableSqlRewriting", false);
 
 var builder = WebApplication.CreateBuilder(args);
 
+// The secret provider: one file per secret, "Databases__dev__shop__Password" becoming the setting
+// "Databases:dev:shop:Password". Nothing else knows where secrets live, so Key Vault can replace this line.
+builder.Configuration.AddKeyPerFile("/run/secrets", optional: true);
+
 string Required(string key) => builder.Configuration[key] ?? throw new InvalidOperationException($"Missing setting '{key}'.");
 var issuer = Required("Auth:Issuer");
 var resource = Required("Auth:Resource");
@@ -46,7 +50,10 @@ builder.Services
     });
 builder.Services.AddAuthorization();
 builder.Services.AddSingleton<AccessPolicy>();
-builder.Services.AddSingleton(new AuditLog(NpgsqlDataSource.Create(Required("Audit:ConnectionString"))));
+builder.Services.AddSingleton(new AuditLog(NpgsqlDataSource.Create(
+    new NpgsqlConnectionStringBuilder(Required("Audit:ConnectionString")) { Password = Required("Audit:Password") })));
+builder.Services.AddSingleton(builder.Configuration.GetRequiredSection("Limits").Get<Limits>()!);
+builder.Services.AddSingleton<CallLimiter>();
 builder.Services.AddSingleton<ToolGuard>();
 // Parameters are stored in the audit trail, so bound what one request can write there.
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 64 * 1024);

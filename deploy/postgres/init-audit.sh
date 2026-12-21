@@ -16,6 +16,7 @@ CREATE TABLE audit_log (
   environment text,
   parameters jsonb,
   allowed boolean NOT NULL,
+  denied_reason text,
   succeeded boolean,
   duration_ms integer
 );
@@ -23,6 +24,6 @@ REVOKE ALL ON DATABASE audit FROM PUBLIC;
 CREATE ROLE audit_writer LOGIN PASSWORD :'audit_password';
 GRANT CONNECT ON DATABASE audit TO audit_writer;
 -- "id" and "at" are left out, so the gateway cannot choose or backdate them.
-GRANT INSERT (call_id, phase, user_id, username, client, tool, environment, parameters, allowed, succeeded, duration_ms)
+GRANT INSERT (call_id, phase, user_id, username, client, tool, environment, parameters, allowed, denied_reason, succeeded, duration_ms)
   ON audit_log TO audit_writer;
 SQL

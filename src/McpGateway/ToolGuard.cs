@@ -9,7 +9,7 @@ using ModelContextProtocol.Server;
 namespace McpGateway;
 
 /// <summary>The one path every tool listing and tool call goes through.</summary>
-public sealed class ToolGuard(AccessPolicy policy, AuditLog audit, ILogger<ToolGuard> logger)
+public sealed class ToolGuard(AccessPolicy policy, CallLimiter limiter, AuditLog audit, ILogger<ToolGuard> logger)
 {
     /// <summary>Shows only the caller's tools, and in each one only the caller's environments.</summary>
     public async ValueTask<ListToolsResult> ListAsync(
@@ -36,16 +36,23 @@ public sealed class ToolGuard(AccessPolicy policy, AuditLog audit, ILogger<ToolG
         var environment = arguments is not null && arguments.TryGetValue("environment", out var value)
             && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
         var user = context.User;
+        var userId = user?.FindFirst("sub")?.Value;
+        // Counted before the role check, so probing for access is limited too.
+        var deniedReason = !limiter.TryAcquire(userId) ? "rate_limit"
+            : !policy.IsAllowed(user, tool, environment) ? "role"
+            : null;
         var call = new AuditedCall(
-            Guid.NewGuid(), user?.FindFirst("sub")?.Value, user?.Identity?.Name, user?.FindFirst("azp")?.Value,
-            tool, environment, policy.IsAllowed(user, tool, environment));
+            Guid.NewGuid(), userId, user?.Identity?.Name, user?.FindFirst("azp")?.Value, tool, environment, deniedReason);
 
-        if (!await TryAuditAsync(call, () => audit.DecisionAsync(call, arguments)))
+        // Past the limit the row leaves the parameters out, so a flood cannot fill the trail with 64 KB rows.
+        if (!await TryAuditAsync(call, () => audit.DecisionAsync(call, deniedReason == "rate_limit" ? null : arguments)))
             return Error("Call refused: the audit trail is unavailable. Nothing was executed.");
 
         // A tool error, not HTTP 403 insufficient_scope: signing in again would not add the missing role.
-        if (!call.Allowed)
+        if (deniedReason == "role")
             return Error($"Access denied: your roles do not allow '{tool}' in '{environment}'.");
+        if (deniedReason is not null)
+            return Error("Call limit reached. Wait a minute and try again.");
 
         var started = Stopwatch.GetTimestamp();
         CallToolResult? result = null;

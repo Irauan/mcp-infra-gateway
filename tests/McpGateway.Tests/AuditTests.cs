@@ -47,6 +47,7 @@ public sealed class AuditTests(Stack stack)
 
         var row = Assert.Single(await RowsAsync());
         Assert.Equal("alice", row.GetProperty("username").GetString());
+        Assert.Equal("role", row.GetProperty("denied_reason").GetString());
         Assert.False(row.GetProperty("allowed").GetBoolean());
     }
 

@@ -5,7 +5,6 @@ name: mcp-gateway
 x-postgres-env: &postgres-env
   POSTGRES_DB: shop
   POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-local-only}
-  GATEWAY_DB_PASSWORD: ${GATEWAY_DB_PASSWORD:-local-only}
 
 x-postgres: &postgres
   image: postgres:18-alpine
@@ -17,6 +16,13 @@ x-postgres: &postgres
     interval: 3s
     timeout: 3s
     retries: 20
+
+# "configs" and not "secrets": Compose secrets cannot have a default value, and the demo must start as is.
+configs:
+  gateway_dev_db_password: { content: "${GATEWAY_DEV_DB_PASSWORD:-local-only-dev}" }
+  gateway_qa_db_password: { content: "${GATEWAY_QA_DB_PASSWORD:-local-only-qa}" }
+  gateway_prod_db_password: { content: "${GATEWAY_PROD_DB_PASSWORD:-local-only-prod}" }
+  audit_db_password: { content: "${AUDIT_DB_PASSWORD:-local-only-audit}" }
 
 services:
   keycloak:
@@ -40,15 +46,15 @@ services:
 
   postgres-dev:
     <<: *postgres
-    environment: { <<: *postgres-env, ENVIRONMENT_NAME: dev }
+    environment: { <<: *postgres-env, ENVIRONMENT_NAME: dev, GATEWAY_DB_PASSWORD: "${GATEWAY_DEV_DB_PASSWORD:-local-only-dev}", GATEWAY_CAN_WRITE: "true" }
 
   postgres-qa:
     <<: *postgres
-    environment: { <<: *postgres-env, ENVIRONMENT_NAME: qa }
+    environment: { <<: *postgres-env, ENVIRONMENT_NAME: qa, GATEWAY_DB_PASSWORD: "${GATEWAY_QA_DB_PASSWORD:-local-only-qa}", GATEWAY_CAN_WRITE: "true" }
 
   postgres-prod:
     <<: *postgres
-    environment: { <<: *postgres-env, ENVIRONMENT_NAME: prod }
+    environment: { <<: *postgres-env, ENVIRONMENT_NAME: prod, GATEWAY_DB_PASSWORD: "${GATEWAY_PROD_DB_PASSWORD:-local-only-prod}" }
 
   # Its own server, so no query_database login can ever reach the trail.
   postgres-audit:
@@ -56,7 +62,7 @@ services:
     environment:
       POSTGRES_DB: audit
       POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-local-only}
-      AUDIT_DB_PASSWORD: ${AUDIT_DB_PASSWORD:-local-only}
+      AUDIT_DB_PASSWORD: ${AUDIT_DB_PASSWORD:-local-only-audit}
     volumes:
       - ./deploy/postgres/init-audit.sh:/docker-entrypoint-initdb.d/init.sh:ro
 
@@ -69,10 +75,16 @@ services:
       Auth__MetadataAddress: http://keycloak:8080/realms/mcp-gateway/.well-known/openid-configuration
       Auth__Resource: http://localhost:5080/mcp
       Auth__AllowHttpMetadata: "true"
-      Databases__dev__shop: Host=postgres-dev;Database=shop;Username=gateway;Password=${GATEWAY_DB_PASSWORD:-local-only}
-      Databases__qa__shop: Host=postgres-qa;Database=shop;Username=gateway;Password=${GATEWAY_DB_PASSWORD:-local-only}
-      Databases__prod__shop: Host=postgres-prod;Database=shop;Username=gateway;Password=${GATEWAY_DB_PASSWORD:-local-only}
-      Audit__ConnectionString: Host=postgres-audit;Database=audit;Username=audit_writer;Password=${AUDIT_DB_PASSWORD:-local-only};Timeout=5;Command Timeout=5
+      Databases__dev__shop__ConnectionString: Host=postgres-dev;Database=shop;Username=gateway_dev
+      Databases__qa__shop__ConnectionString: Host=postgres-qa;Database=shop;Username=gateway_qa
+      Databases__prod__shop__ConnectionString: Host=postgres-prod;Database=shop;Username=gateway_prod
+      Audit__ConnectionString: Host=postgres-audit;Database=audit;Username=audit_writer;Timeout=5;Command Timeout=5
+    # The gateway reads its passwords from these files, so they are not in its environment.
+    configs:
+      - { source: gateway_dev_db_password, target: /run/secrets/Databases__dev__shop__Password }
+      - { source: gateway_qa_db_password, target: /run/secrets/Databases__qa__shop__Password }
+      - { source: gateway_prod_db_password, target: /run/secrets/Databases__prod__shop__Password }
+      - { source: audit_db_password, target: /run/secrets/Audit__Password }
     ports: ["127.0.0.1:5080:8080"]
     depends_on:
       keycloak: { condition: service_healthy }
