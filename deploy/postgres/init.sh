@@ -16,6 +16,11 @@ FROM generate_series(1, 1000) i;
 
 -- PUBLIC holds CONNECT and TEMP on every new database; take both back.
 REVOKE ALL ON DATABASE :"db" FROM PUBLIC;
+-- PUBLIC may also create large objects, so a plain SELECT lo_from_bytea(...) would write.
+SELECT format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC', oid::regprocedure)
+FROM pg_proc
+WHERE pronamespace = 'pg_catalog'::regnamespace AND (proname LIKE 'lo\_%' OR proname IN ('loread', 'lowrite'))
+\gexec
 CREATE ROLE gateway LOGIN PASSWORD :'gateway_password';
 GRANT CONNECT ON DATABASE :"db" TO gateway;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO gateway;

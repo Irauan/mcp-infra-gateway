@@ -32,6 +32,8 @@ Integration tests run against the same Compose stack (.NET 10 SDK required):
 dotnet test
 ```
 
+The tests add password-grant clients (`tests*`) to the local Keycloak; `docker compose down -v` removes them.
+
 ## Security decisions
 
 | Decision | Why | Trade-off |
@@ -43,7 +45,7 @@ dotnet test
 | Roles come from the token, grants from `appsettings.json` | Changing what a role can do goes through code review | Removing a role takes effect when the token expires (5 min) |
 | `tools/list` and `tools/call` ask the same `AccessPolicy` | Hiding a tool is not access control: a client can call a tool it never listed | None worth noting |
 | A role denial is a tool error, not HTTP 403 `insufficient_scope` | That status tells the client to sign in again, which would not add the role | HTTP-level monitoring does not see these denials |
-| PostgreSQL refuses writes, not a SQL filter | Filters can be bypassed; a missing `GRANT` cannot. Tests assert SQLSTATE `42501` | One database login per access level |
+| PostgreSQL refuses writes, not a SQL filter | Filters can be bypassed; a missing `GRANT` cannot. `PUBLIC` also loses `TEMP` and the large-object functions, which let a plain `SELECT` write. Tests assert SQLSTATE `42501` | One database login per access level |
 | Npgsql's SQL rewriting is off | By default it splits on `;` and runs each part. Off, PostgreSQL rejects multiple statements (`42601`) with no parser of ours | Named parameters are unavailable |
 | Unknown `Origin` headers get 403 | The MCP spec requires it against DNS rebinding, and the SDK leaves it to the host | Browser clients must be allow-listed |
 

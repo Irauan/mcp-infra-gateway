@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Web;
+using ModelContextProtocol.Client;
 
 namespace McpGateway.Tests;
 
@@ -44,8 +45,10 @@ public sealed partial class SignInTests(Stack stack)
         var body = await tokens.Content.ReadFromJsonAsync<JsonElement>(Token);
         Assert.True(tokens.IsSuccessStatusCode, body.ToString());
 
-        using var accepted = await stack.PostAsync(body.GetProperty("access_token").GetString());
-        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        // Listing the tool also proves this client's token carries the role, not only the audience.
+        await using var client = await stack.ConnectAsync(body.GetProperty("access_token").GetString()!);
+        var tools = await client.ListToolsAsync(cancellationToken: Token);
+        Assert.Equal(["query_database"], tools.Select(tool => tool.Name));
     }
 
     [Fact]

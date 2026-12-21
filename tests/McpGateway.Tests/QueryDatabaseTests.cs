@@ -50,6 +50,7 @@ public sealed class QueryDatabaseTests(Stack stack)
     [InlineData("INSERT INTO customers VALUES (999, 'x', 'x')", "42501")]
     [InlineData("CREATE TABLE t (id int)", "42501")]
     [InlineData("CREATE TEMP TABLE t (id int)", "42501")]
+    [InlineData("SELECT lo_from_bytea(0, 'x')", "42501")]
     [InlineData("SELECT 1; DELETE FROM customers", "42601")]
     [InlineData("SELECT 1; SELECT 2", "42601")]
     public async Task PostgreSQL_refuses_writes_and_multiple_statements(string sql, string sqlState) =>
