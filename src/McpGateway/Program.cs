@@ -54,6 +54,8 @@ builder.Services.AddSingleton(new AuditLog(NpgsqlDataSource.Create(
     new NpgsqlConnectionStringBuilder(Required("Audit:ConnectionString")) { Password = Required("Audit:Password") })));
 builder.Services.AddSingleton(builder.Configuration.GetRequiredSection("Limits").Get<Limits>()!);
 builder.Services.AddSingleton<CallLimiter>();
+// Azure: register an IFirewall that edits the environment's network security group instead.
+builder.Services.AddSingleton<IFirewall, FakeFirewall>();
 foreach (var backend in new[] { "loki", "grafana" })
     builder.Services.AddHttpClient(backend, client =>
     {
@@ -74,6 +76,7 @@ builder.Services.AddMcpServer()
     .WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
     .WithTools<QueryDatabaseTool>()
     .WithTools<LogTools>()
+    .WithTools<FirewallTool>()
     // Our own filters instead of [Authorize]: the SDK's check runs before ordinary filters, so the
     // audit would never see its denials, and an attribute cannot see the environment argument.
     .WithRequestFilters(filters => filters

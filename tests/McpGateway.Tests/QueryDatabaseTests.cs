@@ -12,8 +12,9 @@ public sealed class QueryDatabaseTests(Stack stack)
         await using var client = await stack.ConnectAsync(await stack.TokenAsync(user));
         var tools = await client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.Equal(["list_alerts", "query_database", "search_logs"], tools.Select(tool => tool.Name).Order());
-        foreach (var tool in tools)
+        Assert.Equal(["list_alerts", "open_firewall_rule", "query_database", "search_logs"], tools.Select(tool => tool.Name).Order());
+        // FirewallTests checks the firewall's own environments.
+        foreach (var tool in tools.Where(tool => tool.Name != "open_firewall_rule"))
         {
             var schema = tool.JsonSchema.GetProperty("properties").GetProperty("environment").GetProperty("enum");
             Assert.Equal(environments, schema.EnumerateArray().Select(item => item.GetString()));
