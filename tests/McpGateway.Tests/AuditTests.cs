@@ -63,6 +63,18 @@ public sealed class AuditTests(Stack stack)
     }
 
     [Fact]
+    public async Task Invented_long_names_are_cut_in_the_trail()
+    {
+        await using var client = await stack.ConnectAsync(await stack.TokenAsync("bob"));
+        await client.CallToolAsync(new string('t', 5000), new Dictionary<string, object?> { ["environment"] = new string('e', 5000), ["sql"] = _marker },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        var row = Assert.Single(await RowsAsync());
+        Assert.Equal(100, row.GetProperty("tool").GetString()!.Length);
+        Assert.Equal(100, row.GetProperty("environment").GetString()!.Length);
+    }
+
+    [Fact]
     public async Task Call_is_refused_unexecuted_when_the_decision_cannot_be_written()
     {
         await AdminAsync($"ALTER TABLE audit_log ADD CONSTRAINT {_marker} CHECK (parameters->>'sql' NOT LIKE '%{_marker}%')");

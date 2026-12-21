@@ -37,6 +37,7 @@ public sealed class QueryDatabaseTool(IConfiguration configuration, Limits limit
         {
             // PostgreSQL only prepares SELECT, INSERT, UPDATE, DELETE and MERGE, so its own parser rejects the rest
             // here: ALTER ROLE (any login may change its own password), DO, SET, COMMIT. Nothing runs yet.
+            // SELECT ... INTO counts as a SELECT; the login's missing CREATE and TEMP rights stop that one.
             await using (var check = new NpgsqlCommand($"PREPARE statement_check AS {sql}", connection, transaction))
                 await check.ExecuteNonQueryAsync(cancellationToken);
 

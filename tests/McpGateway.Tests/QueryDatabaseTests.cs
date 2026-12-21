@@ -71,6 +71,7 @@ public sealed class QueryDatabaseTests(Stack stack)
     [InlineData("UPDATE customers SET name = 'x'", "42501")]
     [InlineData("WITH d AS (DELETE FROM customers RETURNING id) SELECT * FROM d", "42501")]
     [InlineData("SELECT 1 AS id INTO t", "42501")]
+    [InlineData("SELECT 1 AS id INTO TEMP t", "42501")]
     [InlineData("CREATE TABLE t (id int)", "42601")]
     [InlineData("SELECT lo_from_bytea(0, 'x')", "42501")]
     [InlineData("SELECT 1; DELETE FROM customers", "42601")]
@@ -91,11 +92,13 @@ public sealed class QueryDatabaseTests(Stack stack)
     public async Task Only_queries_and_data_changes_run(string sql) =>
         (await stack.QueryAsync("alice", sql)).AssertError("PostgreSQL 42601");
 
-    // Builtins that run SQL held in a string must not be a way around the check above.
+    // What the check above lets through must still not reach the login, other sessions or new tables.
     [Theory]
     [InlineData("SELECT query_to_xml('ALTER ROLE CURRENT_USER PASSWORD ''x''', true, true, '')", "0A000")]
     [InlineData("SELECT query FROM pg_stat_activity", "42501")]
+    [InlineData("SELECT 1 AS id INTO t", "42501")]
+    [InlineData("SELECT 1 AS id INTO TEMP t", "42501")]
     [InlineData("SELECT pg_terminate_backend(1)", "42501")]
-    public async Task Functions_cannot_reach_the_login_or_other_sessions(string sql, string sqlState) =>
+    public async Task Queries_cannot_reach_the_login_other_sessions_or_new_tables(string sql, string sqlState) =>
         (await stack.QueryAsync("alice", sql)).AssertError($"PostgreSQL {sqlState}");
 }

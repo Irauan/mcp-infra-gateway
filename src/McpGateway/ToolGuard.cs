@@ -42,9 +42,10 @@ public sealed class ToolGuard(AccessPolicy policy, CallLimiter limiter, AuditLog
             : !policy.IsAllowed(user, tool, environment) ? "role"
             : null;
         var call = new AuditedCall(
-            Guid.NewGuid(), userId, user?.Identity?.Name, user?.FindFirst("azp")?.Value, tool, environment, deniedReason);
+            Guid.NewGuid(), userId, user?.Identity?.Name, user?.FindFirst("azp")?.Value,
+            Short(tool), Short(environment), deniedReason);
 
-        // Past the limit the row leaves the parameters out, so a flood cannot fill the trail with 64 KB rows.
+        // Past the limit the row leaves the parameters out (and names are cut above), so a flood cannot fill the trail with 64 KB rows.
         if (!await TryAuditAsync(call, () => audit.DecisionAsync(call, deniedReason == "rate_limit" ? null : arguments)))
             return Error("Call refused: the audit trail is unavailable. Nothing was executed.");
 
@@ -97,6 +98,9 @@ public sealed class ToolGuard(AccessPolicy policy, CallLimiter limiter, AuditLog
             new JsonArray([.. environments.Select(environment => JsonValue.Create(environment))]);
         return copy.Deserialize<Tool>(McpJsonUtilities.DefaultOptions)!;
     }
+
+    // Longer than any real tool or environment name, which the caller is free to invent.
+    private static string? Short(string? name) => name is { Length: > 100 } ? name[..100] : name;
 
     private static CallToolResult Error(string message) =>
         new() { IsError = true, Content = [new TextContentBlock { Text = message }] };

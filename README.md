@@ -56,7 +56,8 @@ Integration tests run against the same Compose stack (.NET 10 SDK required):
 dotnet test
 ```
 
-The tests add password-grant clients (`tests*`) to the local Keycloak; `docker compose down -v` removes them.
+The tests add password-grant clients (`tests*`) and one `flooder-*` user per run to the local Keycloak;
+`docker compose down -v` removes them.
 
 ## Security decisions
 
@@ -77,7 +78,7 @@ The tests add password-grant clients (`tests*`) to the local Keycloak; `docker c
 | A role denial is a tool error, not HTTP 403 `insufficient_scope` | That status tells the client to sign in again, which would not add the role | HTTP-level monitoring does not see these denials |
 | Prod writes are refused by a read-only login, not a SQL filter | Filters can be bypassed; a missing `GRANT` cannot. `PUBLIC` also loses `TEMP` and the large-object functions, which let a plain `SELECT` write. Tests assert SQLSTATE `42501` | The same `INSERT` works in dev and fails in prod |
 | Each environment has its own login and password | A leaked dev password does not open prod | More secrets to rotate |
-| Each statement must first pass PostgreSQL's own `PREPARE` | Any login, even a read-only one, may change its own password (`ALTER ROLE`), and no `GRANT` prevents it. `PREPARE` accepts only `SELECT`, `INSERT`, `UPDATE`, `DELETE` and `MERGE`, so we need no SQL parser | One more round trip; `EXPLAIN`, `SHOW` and DDL are unavailable |
+| Each statement must first pass PostgreSQL's own `PREPARE` | Any login, even a read-only one, may change its own password (`ALTER ROLE`), and no `GRANT` prevents it. `PREPARE` accepts only `SELECT`, `INSERT`, `UPDATE`, `DELETE` and `MERGE`, so we need no SQL parser. `SELECT ... INTO` passes it, and is refused for lack of `CREATE` and `TEMP` rights | One more round trip; `EXPLAIN`, `SHOW` and DDL are unavailable |
 | Callers cannot see or cancel other sessions | Everyone in an environment shares one database login, which would otherwise expose other users' SQL in `pg_stat_activity` | Monitoring needs another login |
 | Too large a result is an error, not a cut-off list | An agent could take a partial list for the whole one. Each call is a transaction, so a refused write is undone | The caller has to add `LIMIT` |
 | Values are streamed while being counted | One 300 MB value would otherwise fill the gateway's memory before the limit is checked | None worth noting |
