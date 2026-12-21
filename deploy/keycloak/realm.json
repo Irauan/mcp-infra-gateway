@@ -1,0 +1,95 @@
+{
+  "realm": "mcp-gateway",
+  "enabled": true,
+  "sslRequired": "external",
+  "accessTokenLifespan": 300,
+  "revokeRefreshToken": true,
+  "offlineSessionIdleTimeout": 28800,
+  "offlineSessionMaxLifespanEnabled": true,
+  "offlineSessionMaxLifespan": 28800,
+  "roles": {
+    "realm": [
+      { "name": "developer", "description": "Application developer" },
+      { "name": "offline_access", "description": "Keycloak built-in: may receive refresh tokens" }
+    ]
+  },
+  "clientScopes": [
+    {
+      "name": "offline_access",
+      "description": "Refresh tokens. Claude Code always asks for it",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "true" }
+    },
+    {
+      "name": "mcp:tools",
+      "description": "Call tools on the MCP gateway",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "true" },
+      "protocolMappers": [
+        {
+          "name": "gateway-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.custom.audience": "http://localhost:5080/mcp", "access.token.claim": "true", "id.token.claim": "false" }
+        },
+        {
+          "name": "realm-roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": { "claim.name": "roles", "multivalued": "true", "jsonType.label": "String", "access.token.claim": "true", "id.token.claim": "false" }
+        },
+        {
+          "name": "subject",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "config": { "access.token.claim": "true" }
+        },
+        {
+          "name": "username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": { "user.attribute": "username", "claim.name": "preferred_username", "jsonType.label": "String", "access.token.claim": "true" }
+        }
+      ]
+    }
+  ],
+  "scopeMappings": [
+    { "client": "claude-code", "roles": ["developer", "offline_access"] }
+  ],
+  "clients": [
+    {
+      "clientId": "claude-code",
+      "name": "Claude Code",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": ["http://localhost:8090/callback"],
+      "attributes": { "pkce.code.challenge.method": "S256" },
+      "optionalClientScopes": ["mcp:tools", "offline_access"]
+    }
+  ],
+  "users": [
+    {
+      "username": "alice",
+      "enabled": true,
+      "firstName": "Alice",
+      "lastName": "Developer",
+      "email": "alice@example.com",
+      "emailVerified": true,
+      "credentials": [{ "type": "password", "value": "alice", "temporary": false }],
+      "realmRoles": ["developer", "offline_access"]
+    },
+    {
+      "username": "mallory",
+      "enabled": true,
+      "firstName": "Mallory",
+      "lastName": "NoRole",
+      "email": "mallory@example.com",
+      "emailVerified": true,
+      "credentials": [{ "type": "password", "value": "mallory", "temporary": false }],
+      "realmRoles": ["offline_access"]
+    }
+  ]
+}
