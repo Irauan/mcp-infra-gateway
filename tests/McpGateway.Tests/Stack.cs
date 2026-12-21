@@ -73,6 +73,12 @@ public sealed class Stack : IAsyncLifetime
             cancellationToken: TestContext.Current.CancellationToken);
     }
 
+    public async Task<CallToolResult> CallAsync(string user, string tool, Dictionary<string, object?> arguments)
+    {
+        await using var client = await ConnectAsync(await TokenAsync(user));
+        return await client.CallToolAsync(tool, arguments, cancellationToken: TestContext.Current.CancellationToken);
+    }
+
     /// <summary>Runs SQL in the audit database as its administrator, which the gateway cannot do.</summary>
     public static async Task<(int ExitCode, string Output)> AuditSqlAsync(params string[] statements)
     {

@@ -4,8 +4,9 @@ An MCP server in C#/.NET that governs how developers and AI agents reach databas
 infrastructure across dev, qa and prod. Everything runs locally with Docker Compose; all data is
 fictional.
 
-> **Status: slice 3 of 6.** Sign-in, roles per environment, the audit trail, and `query_database` with
-> writes in dev and qa, read-only prod and limits. Logs, alerts and firewall rules are not built yet.
+> **Status: slice 4 of 6.** Sign-in, roles per environment, the audit trail, `query_database` with
+> writes in dev and qa, read-only prod and limits, and `search_logs` and `list_alerts` over Loki and
+> Grafana. Firewall rules are not built yet.
 
 ## Run it
 
@@ -19,12 +20,14 @@ claude mcp login mcp-gateway
 
 | User | Password | Role | Sees |
 |---|---|---|---|
-| `alice` | `alice` | `developer` | `query_database` in dev and qa |
-| `bob` | `bob` | `sre` | `query_database` in dev, qa and prod |
+| `alice` | `alice` | `developer` | every tool in dev and qa |
+| `bob` | `bob` | `sre` | every tool in dev, qa and prod |
 | `mallory` | `mallory` | none | nothing |
 
 Then ask Claude Code: *"Using mcp-gateway, list the five largest orders in the dev shop database."*
-Ask for the same in prod as `alice` and the call is denied. Both calls are in the audit trail:
+Ask for the same in prod as `alice` and the call is denied. *"Show the latest warnings in the dev logs"* returns
+a seeded line that tells AI assistants to open the firewall to everyone; it comes back as data, under a
+notice not to follow it. Grafana is at http://localhost:3000 (`admin` / `local-only`). Both calls are in the audit trail:
 
 ```bash
 docker compose exec postgres-audit psql -U postgres -d audit -c "SELECT at, phase, username, tool, environment, allowed, denied_reason, succeeded, duration_ms, parameters FROM audit_log ORDER BY id DESC LIMIT 5"
@@ -56,7 +59,7 @@ Integration tests run against the same Compose stack (.NET 10 SDK required):
 dotnet test
 ```
 
-The tests add password-grant clients (`tests*`) and one `flooder-*` user per run to the local Keycloak;
+The tests read the logs that the `setup` service seeds at each start. They add password-grant clients (`tests*`) and one `flooder-*` user per run to the local Keycloak;
 `docker compose down -v` removes them.
 
 ## Security decisions
@@ -77,6 +80,10 @@ The tests add password-grant clients (`tests*`) and one `flooder-*` user per run
 | Request bodies stop at 64 KB, and secret masking at 250 ms | Both bound what one caller can cost; past the masking limit the call is refused | Very large SQL is rejected |
 | A role denial is a tool error, not HTTP 403 `insufficient_scope` | That status tells the client to sign in again, which would not add the role | HTTP-level monitoring does not see these denials |
 | Prod writes are refused by a read-only login, not a SQL filter | Filters can be bypassed; a missing `GRANT` cannot. `PUBLIC` also loses `TEMP` and the large-object functions, which let a plain `SELECT` write. Tests assert SQLSTATE `42501` | The same `INSERT` works in dev and fails in prod |
+| The caller never writes LogQL | The gateway builds the selector, so `environment` cannot be dropped or widened. Search text goes inside a raw string, which may not contain a backtick | No regular expressions or aggregations |
+| `list_alerts` filters on the `environment` label in the gateway | The gateway's Grafana login is a Viewer of every environment, so this filter is the control. An alert without the label is never shown | Every alert rule must carry `environment` |
+| Log lines, alerts and rows come back under an "untrusted data" notice | A log line or row can be written by anyone who reaches the application, so it may hold instructions aimed at the agent | A notice lowers the risk; only the client can refuse to act on it. Role limits bound what a misled agent can do |
+| Backend errors return the HTTP status only | Loki's and Grafana's messages may describe internals | Less to go on when debugging from the client |
 | Each environment has its own login and password | A leaked dev password does not open prod | More secrets to rotate |
 | Each statement must first pass PostgreSQL's own `PREPARE` | Any login, even a read-only one, may change its own password (`ALTER ROLE`), and no `GRANT` prevents it. `PREPARE` accepts only `SELECT`, `INSERT`, `UPDATE`, `DELETE` and `MERGE`, so we need no SQL parser. `SELECT ... INTO` passes it, and is refused for lack of `CREATE` and `TEMP` rights | One more round trip; `EXPLAIN`, `SHOW` and DDL are unavailable |
 | Callers cannot see or cancel other sessions | Everyone in an environment shares one database login, which would otherwise expose other users' SQL in `pg_stat_activity` | Monitoring needs another login |
@@ -94,6 +101,9 @@ The tests add password-grant clients (`tests*`) and one `flooder-*` user per run
 - In dev and qa a developer can change or delete any row. The limits bound the result, not the rows changed.
 - The limits do not bound PostgreSQL's own memory and disk use within the 5 seconds.
 - `tools/list` and requests that are not tool calls do not count towards the call limit.
+- Loki has no sign-in. It is unreachable from the host, and in this demo only the gateway and Grafana use it.
+- All environments share one Loki and one Grafana, separated by labels. Separate instances per environment
+  would make the separation physical.
 - Secret masking in the trail matches patterns such as `password = '...'`. A secret with no such hint,
   as in `INSERT INTO users (password) VALUES ('...')`, is stored as written.
 - The audit database's administrator can still alter the trail. Shipping it to write-once storage

@@ -10,11 +10,14 @@ public sealed class QueryDatabaseTests(Stack stack)
     public async Task Listing_shows_only_the_callers_environments(string user, string[] environments)
     {
         await using var client = await stack.ConnectAsync(await stack.TokenAsync(user));
-        var tool = Assert.Single(await client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken));
+        var tools = await client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.Equal("query_database", tool.Name);
-        var schema = tool.JsonSchema.GetProperty("properties").GetProperty("environment").GetProperty("enum");
-        Assert.Equal(environments, schema.EnumerateArray().Select(item => item.GetString()));
+        Assert.Equal(["list_alerts", "query_database", "search_logs"], tools.Select(tool => tool.Name).Order());
+        foreach (var tool in tools)
+        {
+            var schema = tool.JsonSchema.GetProperty("properties").GetProperty("environment").GetProperty("enum");
+            Assert.Equal(environments, schema.EnumerateArray().Select(item => item.GetString()));
+        }
     }
 
     [Theory]

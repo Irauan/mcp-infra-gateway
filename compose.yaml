@@ -23,6 +23,7 @@ configs:
   gateway_qa_db_password: { content: "${GATEWAY_QA_DB_PASSWORD:-local-only-qa}" }
   gateway_prod_db_password: { content: "${GATEWAY_PROD_DB_PASSWORD:-local-only-prod}" }
   audit_db_password: { content: "${AUDIT_DB_PASSWORD:-local-only-audit}" }
+  grafana_gateway_password: { content: "${GRAFANA_GATEWAY_PASSWORD:-local-only-grafana}" }
 
 services:
   keycloak:
@@ -66,6 +67,41 @@ services:
     volumes:
       - ./deploy/postgres/init-audit.sh:/docker-entrypoint-initdb.d/init.sh:ro
 
+  # Not published: only the gateway and Grafana reach it, and it has no sign-in of its own.
+  loki:
+    image: grafana/loki:3.7.11
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-local-only}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports: ["127.0.0.1:3000:3000"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  # One-shot: seeds the logs and creates the gateway's Grafana login, then exits.
+  setup:
+    image: curlimages/curl:8.17.0
+    entrypoint: ["/bin/sh", "/setup.sh"]
+    environment:
+      GRAFANA_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-local-only}
+    configs:
+      - { source: grafana_gateway_password, target: /run/secrets/grafana_gateway_password }
+    volumes:
+      - ./deploy/setup/setup.sh:/setup.sh:ro
+    depends_on:
+      loki: { condition: service_started }
+      grafana: { condition: service_healthy }
+
   gateway:
     build:
       context: .
@@ -78,6 +114,9 @@ services:
       Databases__dev__shop__ConnectionString: Host=postgres-dev;Database=shop;Username=gateway_dev
       Databases__qa__shop__ConnectionString: Host=postgres-qa;Database=shop;Username=gateway_qa
       Databases__prod__shop__ConnectionString: Host=postgres-prod;Database=shop;Username=gateway_prod
+      Loki__Url: http://loki:3100/
+      Grafana__Url: http://grafana:3000/
+      Grafana__User: gateway
       Audit__ConnectionString: Host=postgres-audit;Database=audit;Username=audit_writer;Timeout=5;Command Timeout=5
     # The gateway reads its passwords from these files, so they are not in its environment.
     configs:
@@ -85,6 +124,7 @@ services:
       - { source: gateway_qa_db_password, target: /run/secrets/Databases__qa__shop__Password }
       - { source: gateway_prod_db_password, target: /run/secrets/Databases__prod__shop__Password }
       - { source: audit_db_password, target: /run/secrets/Audit__Password }
+      - { source: grafana_gateway_password, target: /run/secrets/Grafana__Password }
     ports: ["127.0.0.1:5080:8080"]
     depends_on:
       keycloak: { condition: service_healthy }
@@ -92,6 +132,7 @@ services:
       postgres-qa: { condition: service_healthy }
       postgres-prod: { condition: service_healthy }
       postgres-audit: { condition: service_healthy }
+      setup: { condition: service_completed_successfully }
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
       interval: 3s

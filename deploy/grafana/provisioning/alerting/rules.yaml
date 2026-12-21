@@ -1,0 +1,34 @@
+# One rule, one alert per environment: the "environment" label comes from the Loki series,
+# and the gateway filters alerts on it.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: errors
+    folder: mcp-gateway
+    interval: 10s
+    rules:
+      - uid: error-logs
+        title: Errors in the logs
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: loki
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              queryType: instant
+              # 24 h, so the alerts seeded at start stay firing through a working day.
+              expr: sum by (environment, service) (count_over_time({environment=~".+"} |= "level=error" [24h]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions: [{ evaluator: { type: gt, params: [0] } }]
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} logged {{ $values.A }} errors in {{ $labels.environment }} in the last 24 h"

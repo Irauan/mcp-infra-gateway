@@ -54,6 +54,18 @@ builder.Services.AddSingleton(new AuditLog(NpgsqlDataSource.Create(
     new NpgsqlConnectionStringBuilder(Required("Audit:ConnectionString")) { Password = Required("Audit:Password") })));
 builder.Services.AddSingleton(builder.Configuration.GetRequiredSection("Limits").Get<Limits>()!);
 builder.Services.AddSingleton<CallLimiter>();
+foreach (var backend in new[] { "loki", "grafana" })
+    builder.Services.AddHttpClient(backend, client =>
+    {
+        var section = builder.Configuration.GetRequiredSection(backend);
+        client.BaseAddress = new Uri(section["Url"]!);
+        client.Timeout = TimeSpan.FromSeconds(10);
+        // Bounds what one call can make the gateway hold in memory.
+        client.MaxResponseContentBufferSize = 4 * 1024 * 1024;
+        if (section["User"] is { } user)
+            client.DefaultRequestHeaders.Authorization = new("Basic",
+                Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"{user}:{section["Password"]}")));
+    });
 builder.Services.AddSingleton<ToolGuard>();
 // Parameters are stored in the audit trail, so bound what one request can write there.
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 64 * 1024);
@@ -61,6 +73,7 @@ builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 
 builder.Services.AddMcpServer()
     .WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
     .WithTools<QueryDatabaseTool>()
+    .WithTools<LogTools>()
     // Our own filters instead of [Authorize]: the SDK's check runs before ordinary filters, so the
     // audit would never see its denials, and an attribute cannot see the environment argument.
     .WithRequestFilters(filters => filters
