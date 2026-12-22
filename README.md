@@ -17,7 +17,7 @@ gateway with a token from the identity provider, and only the gateway holds infr
 flowchart LR
     dev["<b>Developer or SRE</b><br/>[Person]"]
     client["<b>MCP client</b><br/>[Software system]<br/>Claude Code or another agent"]
-    idp["<b>Identity provider</b><br/>[Software system]<br/>Keycloak here, Entra ID in Azure"]
+    idp["<b>Identity provider</b><br/>[Software system]<br/>Keycloak"]
     gw["<b>mcp-gateway</b><br/>[Software system]<br/>Policy, limits and audit"]
     infra["<b>Infrastructure</b><br/>[Software systems]<br/>Databases, logs, alerts and firewall<br/>in dev, qa and prod"]
 
@@ -117,7 +117,7 @@ can't read, change or delete them."
 
 **2:40 — Close (20 s).** "The same guard covers logs, alerts and the firewall. Log lines come back as
 untrusted data: a seeded line tells AI assistants to open the firewall to everyone in prod. alice can't
-open prod at all, and nobody can open more than one address."
+open prod at all, and each call opens one address, never a range."
 
 If there is time left, ask *"Show the latest warnings in the dev logs"* to show that line coming back
 as data.
@@ -229,10 +229,9 @@ validation and audit do not change.
 authenticating with the same managed identity, which needs only read access to secrets. Secret names use
 `--` where configuration uses `:`, so `Databases--prod--shop--Password` fills the same setting the file
 `Databases__prod__shop__Password` fills today, and no other code changes. With a reload interval set,
-rotated passwords are picked up without a restart.
-
-**Sign-in.** Entra ID would replace Keycloak, with app roles named `developer` and `sre` in the token's
-`roles` claim, which the gateway already reads. Only its issuer and audience settings change.
+rotated database passwords are picked up without a restart, since
+`query_database` reads them on each call. The audit and Grafana passwords are read at startup and still
+need one.
 
 ## Limitations
 
